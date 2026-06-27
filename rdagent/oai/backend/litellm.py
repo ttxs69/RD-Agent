@@ -45,6 +45,30 @@ LITELLM_SETTINGS = LiteLLMSettings()
 ACC_COST = 0.0
 
 
+# ---------------------------------------------------------------------------
+# Multi-provider Router (optional — activated when LITELLM_ROUTER_MODEL_LIST is set)
+# ---------------------------------------------------------------------------
+_LITELLM_ROUTER = None  # type: Optional[Any]
+
+if LITELLM_SETTINGS.router_model_list:
+    from litellm import Router as _Router
+
+    _router_kwargs: dict[str, Any] = dict(
+        model_list=LITELLM_SETTINGS.router_model_list,
+        num_retries=LITELLM_SETTINGS.router_num_retries,
+        cooldown_time=LITELLM_SETTINGS.router_cooldown_time,
+    )
+    if LITELLM_SETTINGS.router_fallbacks:
+        _router_kwargs["fallbacks"] = LITELLM_SETTINGS.router_fallbacks
+
+    _LITELLM_ROUTER = _Router(**_router_kwargs)
+    logger.info(
+        f"LiteLLM Router enabled with {len(LITELLM_SETTINGS.router_model_list)} deployment(s).",
+    )
+else:
+    logger.info("LiteLLM Router not configured. Using single-model mode.")
+
+
 class LiteLLMAPIBackend(APIBackend):
     """LiteLLM implementation of APIBackend interface"""
 
@@ -132,7 +156,12 @@ class LiteLLMAPIBackend(APIBackend):
         getting these values from settings makes it easier to adapt to backend calls in agent systems.
         """
         # Call LiteLLM completion
-        model = LITELLM_SETTINGS.chat_model
+        # In Router mode, the model name is the logical group name (first
+        # model_name in router_model_list). Otherwise it's the actual model.
+        if _LITELLM_ROUTER is not None:
+            model = LITELLM_SETTINGS.router_model_list[0]["model_name"]
+        else:
+            model = LITELLM_SETTINGS.chat_model
         temperature = LITELLM_SETTINGS.chat_temperature
         max_tokens = LITELLM_SETTINGS.chat_max_tokens
         reasoning_effort = LITELLM_SETTINGS.reasoning_effort
@@ -186,13 +215,22 @@ class LiteLLMAPIBackend(APIBackend):
         complete_kwargs = self.get_complete_kwargs()
         model = complete_kwargs["model"]
 
-        response = completion(
-            messages=messages,
-            stream=LITELLM_SETTINGS.chat_stream,
-            max_retries=0,
-            **complete_kwargs,
-            **kwargs,
-        )
+        # Use Router if configured (multi-provider fallback), else direct completion
+        if _LITELLM_ROUTER is not None:
+            response = _LITELLM_ROUTER.completion(
+                messages=messages,
+                stream=LITELLM_SETTINGS.chat_stream,
+                **complete_kwargs,
+                **kwargs,
+            )
+        else:
+            response = completion(
+                messages=messages,
+                stream=LITELLM_SETTINGS.chat_stream,
+                max_retries=0,
+                **complete_kwargs,
+                **kwargs,
+            )
         if LITELLM_SETTINGS.log_llm_chat_content:
             logger.info(f"{LogColors.GREEN}Using chat model{LogColors.END} {model}", tag="llm_messages")
 
