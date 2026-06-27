@@ -648,6 +648,8 @@ class LocalEnv(Env[ASpecificLocalConf]):
                 *self.conf.bin_path.split(":"),
                 "/bin/",
                 "/usr/bin/",
+                "/opt/homebrew/bin/",  # macOS: for gtimeout, gsed, etc. (issue #1227)
+                "/usr/local/bin/",  # macOS Intel homebrew
                 *env.get("PATH", "").split(":"),
             ]
             env["PATH"] = ":".join(path)
@@ -749,7 +751,19 @@ class CondaConf(LocalConf):
 
         This is called during initialization and can be called again after prepare()
         to ensure bin_path is set correctly even if the conda env was just created.
+
+        macOS / venv support: If VIRTUAL_ENV is set (e.g. when using ``uv venv`` or
+        ``python -m venv`` instead of conda), use the venv's bin directory directly
+        instead of shelling out to ``conda run``.  This lets RD-Agent run on machines
+        where conda is not installed (see GitHub issue #1227).
         """
+        venv = os.environ.get("VIRTUAL_ENV")
+        if venv and os.path.isdir(venv):
+            venv_bin = str(Path(venv) / "bin")
+            logger.info(f"Using venv bin path (VIRTUAL_ENV): {venv_bin}")
+            self.bin_path = venv_bin
+            return
+
         conda_path_result = subprocess.run(
             f"conda run -n {self.conda_env_name} --no-capture-output env | grep '^PATH='",
             capture_output=True,

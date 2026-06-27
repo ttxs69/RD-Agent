@@ -4,7 +4,11 @@ import nest_asyncio
 from prefect import task
 from prefect.cache_policies import INPUTS
 from pydantic_ai import Agent
-from pydantic_ai.mcp import MCPServerStreamableHTTP
+try:
+    from pydantic_ai.mcp import MCPServerStreamableHTTP
+except ImportError:
+    # pydantic_ai < 0.x or without MCP extras
+    MCPServerStreamableHTTP = None
 
 from rdagent.oai.backend.pydantic_ai import get_agent_model
 
@@ -29,7 +33,7 @@ class PAIAgent(BaseAgent):
     def __init__(
         self,
         system_prompt: str,
-        toolsets: list[str | MCPServerStreamableHTTP],
+        toolsets: list,
         enable_cache: bool = False,
     ):
         """
@@ -45,7 +49,8 @@ class PAIAgent(BaseAgent):
             Enable persistent caching via Prefect. Requires Prefect server:
             `prefect server start` then set PREFECT_API_URL in environment
         """
-        toolsets = [(ts if isinstance(ts, MCPServerStreamableHTTP) else MCPServerStreamableHTTP(ts)) for ts in toolsets]
+        if MCPServerStreamableHTTP is not None:
+            toolsets = [(ts if isinstance(ts, MCPServerStreamableHTTP) else MCPServerStreamableHTTP(ts)) for ts in toolsets]
         self.agent = Agent(get_agent_model(), system_prompt=system_prompt, toolsets=toolsets)
         self.enable_cache = enable_cache
 

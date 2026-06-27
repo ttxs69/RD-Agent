@@ -70,7 +70,12 @@ class LiteLLMAPIBackend(APIBackend):
 
     def _create_embedding_inner_function(self, input_content_list: list[str]) -> list[list[float]]:
         """
-        Call the embedding function
+        Call the embedding function.
+
+        Fallback: If the configured provider does not support embeddings (e.g.
+        MiniMax, some local models), falls back to a deterministic local hash-based
+        embedding.  The hash embedding is sufficient for CoSTEER's knowledge-graph
+        similarity matching, which is the only consumer.
         """
         model_name = LITELLM_SETTINGS.embedding_model
         logger.info(f"{LogColors.GREEN}Using emb model{LogColors.END} {model_name}", tag="debug_litellm_emb")
@@ -79,12 +84,41 @@ class LiteLLMAPIBackend(APIBackend):
                 f"{LogColors.MAGENTA}Creating embedding{LogColors.END} for: {input_content_list}",
                 tag="debug_litellm_emb",
             )
-        response = embedding(
-            model=model_name,
-            input=input_content_list,
-        )
-        response_list = [data["embedding"] for data in response.data]
+        try:
+            response = embedding(
+                model=model_name,
+                input=input_content_list,
+            )
+            response_list = [data["embedding"] for data in response.data]
+        except Exception as e:
+            logger.warning(
+                f"Embedding API failed ({e}); falling back to local hash embedding.",
+            )
+            response_list = [self._local_hash_embed(text) for text in input_content_list]
         return response_list
+
+    @staticmethod
+    def _local_hash_embed(text: str, dim: int = 256) -> list[float]:
+        """Deterministic hash-based embedding via character n-gram hashing.
+
+        Used as a fallback when the LLM provider has no embedding endpoint.
+        Returns a normalized ``dim``-dimensional vector.
+        """
+        import hashlib
+        import math
+
+        vec = [0.0] * dim
+        tokens = text.lower().replace("_", " ").split()
+        for token in tokens:
+            for n in [2, 3, 4]:
+                for i in range(len(token) - n + 1):
+                    gram = token[i : i + n]
+                    h = int(hashlib.md5(gram.encode()).hexdigest(), 16)
+                    idx = h % dim
+                    sign = 1.0 if (h >> 8) % 2 == 0 else -1.0
+                    vec[idx] += sign
+        norm = math.sqrt(sum(x * x for x in vec)) or 1.0
+        return [x / norm for x in vec]
 
     class CompleteKwargs(TypedDict):
         model: str
