@@ -7,7 +7,7 @@ import pandas as pd
 from rdagent.components.coder.model_coder.conf import MODEL_COSTEER_SETTINGS
 from rdagent.core.experiment import FBWorkspace
 from rdagent.log import rdagent_logger as logger
-from rdagent.utils.env import QlibCondaConf, QlibCondaEnv, QTDockerEnv
+from rdagent.utils.env import LocalEnv, LocalConf, QlibCondaConf, QlibCondaEnv, QTDockerEnv
 
 
 class QlibFBWorkspace(FBWorkspace):
@@ -16,12 +16,17 @@ class QlibFBWorkspace(FBWorkspace):
         self.inject_code_from_folder(template_folder_path)
 
     def execute(self, qlib_config_name: str = "conf.yaml", run_env: dict = {}, *args, **kwargs) -> str:
-        if MODEL_COSTEER_SETTINGS.env_type == "docker":
+        env_type = MODEL_COSTEER_SETTINGS.env_type
+        if env_type == "docker":
             qtde = QTDockerEnv()
-        elif MODEL_COSTEER_SETTINGS.env_type == "conda":
+        elif env_type == "conda":
             qtde = QlibCondaEnv(conf=QlibCondaConf())
+        elif env_type == "local":
+            # Run qrun directly in the current venv (no Docker, no conda).
+            # Useful for macOS where Docker/conda are unavailable.
+            qtde = LocalEnv(conf=LocalConf(default_entry=f"qrun {qlib_config_name}"))
         else:
-            logger.error(f"Unknown env_type: {MODEL_COSTEER_SETTINGS.env_type}")
+            logger.error(f"Unknown env_type: {env_type}")
             return None, "Unknown environment type"
         qtde.prepare()
 
