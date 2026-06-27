@@ -133,26 +133,44 @@ API → use hash fallback).
 
 RD-Agent normally uses a single LLM provider. If you want automatic failover
 when a provider hits rate limits (429), runs out of quota, or times out,
-configure the LiteLLM Router:
+configure the LiteLLM Router via a YAML file:
+
+```yaml
+# llm_router.yaml — same format as litellm Proxy's config.yaml
+model_list:
+  - model_name: primary
+    litellm_params:
+      model: openai/glm-4.5
+      api_key: your-zai-key
+      api_base: https://open.bigmodel.cn/api/paas/v4
+  - model_name: backup
+    litellm_params:
+      model: openai/MiniMax-M3
+      api_key: your-mm-key
+      api_base: https://api.minimaxi.com/v1
+
+router_settings:
+  fallbacks:
+    - primary: [backup]
+  num_retries: 2
+  cooldown_time: 60
+```
 
 ```bash
-# .env — primary + backup providers
-LITELLM_ROUTER_MODEL_LIST='[
-  {"model_name":"primary","litellm_params":{"model":"openai/glm-4.5","api_key":"your-zai-key","api_base":"https://open.bigmodel.cn/api/paas/v4"}},
-  {"model_name":"backup","litellm_params":{"model":"openai/MiniMax-M3","api_key":"your-mm-key","api_base":"https://api.minimaxi.com/v1"}}
-]'
-LITELLM_ROUTER_FALLBACKS='[{"primary":["backup"]}]'
-LITELLM_ROUTER_NUM_RETRIES=2
-LITELLM_ROUTER_COOLDOWN_TIME=60
+# .env
+LITELLM_ROUTER_CONFIG=llm_router.yaml
 ```
 
 When GLM returns 429/timeout, the Router automatically:
-1. Retries GLM up to `NUM_RETRIES` times
+1. Retries GLM up to `num_retries` times
 2. Falls over to MiniMax
-3. Cools down the GLM deployment for `COOLDOWN_TIME` seconds
+3. Cools down the GLM deployment for `cooldown_time` seconds
 
-Without `LITELLM_ROUTER_MODEL_LIST`, the system falls back to the original
-single-model `litellm.completion()` with zero behavior change.
+The YAML format is identical to litellm Proxy's config.yaml, so the same
+file can also start a standalone proxy server: `litellm --config llm_router.yaml`
+
+Without `LITELLM_ROUTER_CONFIG`, the system uses the original single-model
+`litellm.completion()` with zero behavior change.
 
 ---
 

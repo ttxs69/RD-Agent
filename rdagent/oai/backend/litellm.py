@@ -46,24 +46,61 @@ ACC_COST = 0.0
 
 
 # ---------------------------------------------------------------------------
-# Multi-provider Router (optional — activated when LITELLM_ROUTER_MODEL_LIST is set)
+# Multi-provider Router (optional — activated when LITELLM_ROUTER_CONFIG is set)
+#
+# The YAML format is identical to litellm Proxy's config.yaml, so the same
+# file can be used to start a litellm proxy server:
+#
+#   litellm --config llm_router.yaml
+#
+# Example:
+#   model_list:
+#     - model_name: primary
+#       litellm_params:
+#         model: openai/glm-4.5
+#         api_key: your-zai-key
+#         api_base: https://open.bigmodel.cn/api/paas/v4
+#     - model_name: backup
+#       litellm_params:
+#         model: openai/MiniMax-M3
+#         api_key: your-mm-key
+#         api_base: https://api.minimaxi.com/v1
+#   router_settings:
+#     fallbacks:
+#       - primary: [backup]
+#     num_retries: 2
+#     cooldown_time: 60
 # ---------------------------------------------------------------------------
 _LITELLM_ROUTER = None  # type: Optional[Any]
+_ROUTER_PRIMARY_GROUP = "primary"
 
-if LITELLM_SETTINGS.router_model_list:
+if LITELLM_SETTINGS.router_config:
+    import yaml as _yaml
     from litellm import Router as _Router
+    from pathlib import Path as _Path
 
-    _router_kwargs: dict[str, Any] = dict(
-        model_list=LITELLM_SETTINGS.router_model_list,
-        num_retries=LITELLM_SETTINGS.router_num_retries,
-        cooldown_time=LITELLM_SETTINGS.router_cooldown_time,
-    )
-    if LITELLM_SETTINGS.router_fallbacks:
-        _router_kwargs["fallbacks"] = LITELLM_SETTINGS.router_fallbacks
+    _cfg_path = _Path(LITELLM_SETTINGS.router_config)
+    if not _cfg_path.is_absolute():
+        _cfg_path = _Path.cwd() / _cfg_path
+    with open(_cfg_path) as _f:
+        _router_cfg = _yaml.safe_load(_f)
 
-    _LITELLM_ROUTER = _Router(**_router_kwargs)
+    # Build Router params — mirror litellm Proxy's load_config logic:
+    # model_list from top-level, everything else from router_settings.
+    _router_params: dict[str, Any] = {"model_list": _router_cfg["model_list"]}
+
+    _router_settings = _router_cfg.get("router_settings", {})
+    _valid_args = set(_Router.get_valid_args())
+    for _k, _v in _router_settings.items():
+        if _k in _valid_args and _k != "model_list":
+            _router_params[_k] = _v
+        else:
+            logger.warning(f"router_settings '{_k}' is not a valid Router arg, skipping.")
+
+    _ROUTER_PRIMARY_GROUP = _router_cfg["model_list"][0]["model_name"]
+    _LITELLM_ROUTER = _Router(**_router_params)
     logger.info(
-        f"LiteLLM Router enabled with {len(LITELLM_SETTINGS.router_model_list)} deployment(s).",
+        f"LiteLLM Router enabled ({_cfg_path.name}, {len(_router_cfg['model_list'])} deployment(s)).",
     )
 else:
     logger.info("LiteLLM Router not configured. Using single-model mode.")
@@ -156,10 +193,9 @@ class LiteLLMAPIBackend(APIBackend):
         getting these values from settings makes it easier to adapt to backend calls in agent systems.
         """
         # Call LiteLLM completion
-        # In Router mode, the model name is the logical group name (first
-        # model_name in router_model_list). Otherwise it's the actual model.
+        # In Router mode, use the logical group name; otherwise the actual model.
         if _LITELLM_ROUTER is not None:
-            model = LITELLM_SETTINGS.router_model_list[0]["model_name"]
+            model = _ROUTER_PRIMARY_GROUP
         else:
             model = LITELLM_SETTINGS.chat_model
         temperature = LITELLM_SETTINGS.chat_temperature

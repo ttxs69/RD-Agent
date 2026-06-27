@@ -81,19 +81,29 @@ class LLMSettings(ExtendedBaseSettings):
     Therefore, we make the system_prompt_role customizable to ensure successful calls."""
 
     # Multi-provider fallback via LiteLLM Router.
-    # Set LITELLM_ROUTER_MODEL_LIST to a JSON list of deployment dicts.
-    # Each dict has "model_name" (logical group) and "litellm_params"
-    # (model, api_key, api_base, ...). Deployments sharing the same
-    # model_name are used for load-balancing; different model_names are
-    # chained via fallbacks.
+    # Set LITELLM_ROUTER_CONFIG to a YAML file path. The YAML format is
+    # identical to litellm Proxy's config.yaml, so the same file can also
+    # be used to start a proxy server:  litellm --config llm_router.yaml
     #
-    # Example .env:
-    #   LITELLM_ROUTER_MODEL_LIST='[{"model_name":"primary","litellm_params":{"model":"openai/glm-4.5","api_key":"...","api_base":"https://open.bigmodel.cn/api/paas/v4"}},{"model_name":"backup","litellm_params":{"model":"openai/MiniMax-M3","api_key":"...","api_base":"https://api.minimaxi.com/v1"}}]'
-    #   LITELLM_ROUTER_FALLBACKS='[{"primary":["backup"]}]'
-    router_model_list: list[dict] = []
-    router_fallbacks: list[dict] = []
-    router_num_retries: int = 2
-    router_cooldown_time: int = 60  # seconds before retrying a failed deployment
+    #   model_list:
+    #     - model_name: primary
+    #       litellm_params:
+    #         model: openai/glm-4.5
+    #         api_key: your-zai-key
+    #         api_base: https://open.bigmodel.cn/api/paas/v4
+    #     - model_name: backup
+    #       litellm_params:
+    #         model: openai/MiniMax-M3
+    #         api_key: your-mm-key
+    #         api_base: https://api.minimaxi.com/v1
+    #   router_settings:
+    #     fallbacks:
+    #       - primary: [backup]
+    #     num_retries: 2
+    #     cooldown_time: 60
+    #
+    # .env: LITELLM_ROUTER_CONFIG=llm_router.yaml
+    router_config: str = ""  # path to router YAML file (litellm Proxy format)
 
     # Embedding configs
     embedding_openai_api_key: str = ""
