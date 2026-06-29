@@ -28,6 +28,16 @@ class FactorCoSTEERSettings(CoSTEERSettings):
     python_bin: str = "python"
     """Path to the Python binary"""
 
+    env_type: str = "docker"  # "docker", "conda", or "local"
+    """Environment to run factor data generation code.
+
+    - 'docker': run inside a Docker container (default upstream behaviour)
+    - 'conda': run inside a local conda environment
+    - 'local': run inside the current Python virtualenv (no Docker, no
+      conda). Suitable for macOS / Docker-free hosts. The venv's bin
+      directory is detected via ``VIRTUAL_ENV``.
+    """
+
 
 def get_factor_env(
     conf_type: Optional[str] = None,

@@ -7,12 +7,32 @@ import pandas as pd
 from jinja2 import Environment, StrictUndefined
 
 from rdagent.components.coder.factor_coder.config import FACTOR_COSTEER_SETTINGS
-from rdagent.utils.env import QTDockerEnv
+from rdagent.utils.env import (
+    LocalConf,
+    LocalEnv,
+    QlibCondaConf,
+    QlibCondaEnv,
+    QTDockerEnv,
+    get_virtual_env_bin_path,
+)
 
 
 def generate_data_folder_from_qlib():
     template_path = Path(__file__).parent / "factor_data_template"
-    qtde = QTDockerEnv()
+    env_type = FACTOR_COSTEER_SETTINGS.env_type
+    if env_type == "docker":
+        qtde = QTDockerEnv()
+    elif env_type == "conda":
+        qtde = QlibCondaEnv(conf=QlibCondaConf())
+    elif env_type == "local":
+        qtde = LocalEnv(
+            conf=LocalConf(
+                default_entry="python generate.py",
+                bin_path=get_virtual_env_bin_path(),
+            ),
+        )
+    else:
+        raise ValueError(f"Unknown env_type: {env_type}")
     qtde.prepare()
 
     # Run the Qlib backtest
