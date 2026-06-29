@@ -38,11 +38,45 @@ class LiteLLMSettings(LLMSettings):
         env_prefix = "LITELLM_"
         """Use `LITELLM_` as prefix for environment variables"""
 
-    # Placeholder for LiteLLM specific settings, so far it's empty
+    enable_embedding_fallback: bool = False
+    """When True, fall back to a deterministic hash-based embedding (dim=384)
+    if the upstream embedding() call raises. Useful for providers that do
+    not expose an embeddings endpoint (e.g. some local models). Off by
+    default — hash embeddings are NOT semantically meaningful."""
+
+    router_config: str = ""
+    """Path to a LiteLLM Router YAML file. When non-empty, chat completions
+    are routed through a litellm.Router for multi-provider failover.
+    Empty string (default) = no router, use direct completion()."""
 
 
 LITELLM_SETTINGS = LiteLLMSettings()
 ACC_COST = 0.0
+
+# Fixed dimension for hash-based embedding fallback. Matches
+# sentence-transformers/all-MiniLM-L6-v2 for dimension parity, though
+# hash vectors are NOT real embeddings — they're only for determinism.
+_HASH_EMBEDDING_DIM = 384
+
+
+def _hash_embedding(text: str, dim: int = _HASH_EMBEDDING_DIM) -> list[float]:
+    """Deterministic hash-based pseudo-embedding.
+
+    NOT a real embedding — no semantic meaning. Used only as a fallback
+    when the upstream embedding API is unavailable. The output is a
+    fixed-dim vector derived from MD5 hashing, normalized to unit length.
+    """
+    import hashlib
+    import math
+
+    raw = hashlib.md5(text.encode("utf-8")).digest()
+    # Repeat the hash to fill `dim` bytes, then convert to floats
+    repeated = (raw * ((dim // len(raw)) + 1))[:dim]
+    vec = [b / 255.0 for b in repeated]
+    # Re-center to [-0.5, 0.5] and normalize
+    vec = [v - 0.5 for v in vec]
+    norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+    return [v / norm for v in vec]
 
 
 class LiteLLMAPIBackend(APIBackend):
@@ -79,12 +113,22 @@ class LiteLLMAPIBackend(APIBackend):
                 f"{LogColors.MAGENTA}Creating embedding{LogColors.END} for: {input_content_list}",
                 tag="debug_litellm_emb",
             )
-        response = embedding(
-            model=model_name,
-            input=input_content_list,
-        )
-        response_list = [data["embedding"] for data in response.data]
-        return response_list
+        try:
+            response = embedding(
+                model=model_name,
+                input=input_content_list,
+            )
+            response_list = [data["embedding"] for data in response.data]
+            return response_list
+        except Exception as e:
+            if LITELLM_SETTINGS.enable_embedding_fallback:
+                logger.warning(
+                    f"Embedding API call failed ({e}); falling back to "
+                    f"hash embedding (dim={_HASH_EMBEDDING_DIM}). "
+                    f"Hash embeddings are NOT semantically meaningful.",
+                )
+                return [_hash_embedding(text) for text in input_content_list]
+            raise
 
     class CompleteKwargs(TypedDict):
         model: str
@@ -124,6 +168,47 @@ class LiteLLMAPIBackend(APIBackend):
             reasoning_effort=reasoning_effort,
         )
 
+    _router_instance = None  # lazily initialized litellm.Router
+
+    def _get_router(self):
+        """Lazily initialize and cache a litellm.Router from the YAML config.
+
+        Returns None when router_config is empty (no router configured).
+        """
+        if not LITELLM_SETTINGS.router_config:
+            return None
+        if self.__class__._router_instance is None:
+            import yaml
+
+            from litellm import Router
+
+            with open(LITELLM_SETTINGS.router_config) as f:
+                config = yaml.safe_load(f)
+            self.__class__._router_instance = Router(model_list=config["model_list"])
+            logger.info(
+                f"LiteLLM Router initialized with {len(config['model_list'])} model(s) "
+                f"from {LITELLM_SETTINGS.router_config}",
+            )
+        return self.__class__._router_instance
+
+    def _call_completion(self, messages, complete_kwargs, extra_kwargs):
+        """Dispatch to Router (if configured) or direct completion()."""
+        router = self._get_router()
+        if router is not None:
+            return router.completion(
+                messages=messages,
+                stream=LITELLM_SETTINGS.chat_stream,
+                **complete_kwargs,
+                **extra_kwargs,
+            )
+        return completion(
+            messages=messages,
+            stream=LITELLM_SETTINGS.chat_stream,
+            max_retries=0,
+            **complete_kwargs,
+            **extra_kwargs,
+        )
+
     def _create_chat_completion_inner_function(  # type: ignore[no-untyped-def] # noqa: C901, PLR0912, PLR0915
         self,
         messages: list[dict[str, Any]],
@@ -152,13 +237,7 @@ class LiteLLMAPIBackend(APIBackend):
         complete_kwargs = self.get_complete_kwargs()
         model = complete_kwargs["model"]
 
-        response = completion(
-            messages=messages,
-            stream=LITELLM_SETTINGS.chat_stream,
-            max_retries=0,
-            **complete_kwargs,
-            **kwargs,
-        )
+        response = self._call_completion(messages, complete_kwargs, kwargs)
         if LITELLM_SETTINGS.log_llm_chat_content:
             logger.info(f"{LogColors.GREEN}Using chat model{LogColors.END} {model}", tag="llm_messages")
 
