@@ -184,6 +184,15 @@ The execution environment is determined by the ``MODEL_COSTEER_ENV_TYPE`` variab
 
        MODEL_COSTEER_ENV_TYPE=conda
 
+*   **To use a local virtualenv** (for macOS hosts or other Docker-free
+    environments; the active venv is detected via ``VIRTUAL_ENV``):
+
+    .. code-block:: properties
+
+       MODEL_COSTEER_ENV_TYPE=local
+
+    See `macOS Local Environment`_ below for setup notes.
+
 **For the Data Science Scenario:**
 
 The execution environment is determined by the ``DS_CODER_COSTEER_ENV_TYPE`` variable, which is read from ``rdagent/components/coder/data_science/conf.py``.
@@ -443,4 +452,75 @@ However, this feature is not enabled by default for other scripts. We recommend 
           export $(grep -v '^#' .env | xargs)
     
     - If you want to change the default environment variables, you can refer to the above configuration and edith the `.env` file.
+
+
+macOS Local Environment
+=======================
+
+RD-Agent's default execution path is Docker (``MODEL_COSTEER_ENV_TYPE=docker``).
+On macOS, Docker Desktop is available but adds friction (resource overhead, mount
+permissions, ARM/x86 emulation cost). For users who prefer to run RD-Agent's
+model code directly inside the host's Python virtualenv, set
+``MODEL_COSTEER_ENV_TYPE=local``.
+
+What ``local`` does
+-------------------
+
+``local`` instantiates a :class:`rdagent.utils.env.LocalEnv` whose ``bin_path``
+is taken from the active virtualenv, detected via the standard
+``VIRTUAL_ENV`` environment variable (``python -m venv``, ``uv venv``, and the
+stdlib ``venv`` module all set this). If ``VIRTUAL_ENV`` is unset, the
+``bin_path`` falls back to ``""`` and :class:`LocalEnv` uses the system PATH
+— equivalent to not setting ``MODEL_COSTEER_ENV_TYPE`` at all.
+
+The code that wires this up lives in
+``rdagent/components/coder/model_coder/conf.py:get_model_env()`` and
+``rdagent/scenarios/qlib/experiment/workspace.py:QlibFBWorkspace.execute()``.
+
+Prerequisites on macOS
+----------------------
+
+1. Python 3.10 or 3.11 (the same versions RD-Agent's pyproject supports).
+2. A virtualenv with the model-training packages installed:
+
+   .. code-block:: bash
+
+      python -m venv .venv
+      source .venv/bin/activate
+      pip install -e .  # install RD-Agent in editable mode
+      pip install pyqlib lightgbm catboost xgboost tables  # model training deps
+
+3. qlib's daily data, either downloaded once via
+    ``python -m qlib.run.get_data qlib_data --target_dir ~/.qlib/qlib_data/cn_data --region cn``
+    or pre-populated from another machine.
+
+Configuration
+-------------
+
+Add the following to your ``.env`` file:
+
+.. code-block:: properties
+
+   MODEL_COSTEER_ENV_TYPE=local
+
+If you want a different interpreter on PATH (e.g. a conda env that contains
+``qrun``), set ``MODEL_COSTEER_ENV_TYPE=conda`` instead — RD-Agent's
+``CondaConf`` already handles that path.
+
+Limitations
+-----------
+
+* The venv-detection helper is POSIX-only — it returns ``<venv>/bin`` and
+  does not handle Windows ``Scripts``. RD-Agent does not support Windows
+  upstream, so this is consistent.
+* GPU training is not enabled on ``local`` — LightGBM and CatBoost run
+  CPU-only. The Docker path remains the recommended option when GPU is
+  required.
+* If you see a ``ModuleNotFoundError`` for a model-training package, install
+  it into the active venv. ``local`` inherits the venv's site-packages, but
+  only what is actually installed there.
+
+See GitHub issues `#949 <https://github.com/microsoft/RD-Agent/issues/949>`_
+and `#1227 <https://github.com/microsoft/RD-Agent/issues/1227>`_ for context.
+
 

@@ -66,6 +66,27 @@ from rdagent.utils.workflow import wait_retry
 CacheKeyFunc = Callable[[str | Path], list[list[str]]]
 
 
+def get_virtual_env_bin_path() -> str:
+    """Return the bin directory of the active virtualenv, or "" if none.
+
+    Reads the standard ``VIRTUAL_ENV`` environment variable that
+    ``python -m venv``, ``uv venv``, and the standard library ``venv``
+    module all set. The returned path is suitable for passing to
+    :class:`LocalConf` as ``bin_path=...`` so subprocesses inherit the
+    venv's interpreters first.
+
+    NOTE: POSIX-only — returns ``<venv>/bin``. Windows users on a
+    venv should set ``bin_path`` explicitly because Windows uses
+    ``Scripts`` instead of ``bin``. RD-Agent does not officially
+    support Windows, so this is consistent with the rest of the
+    codebase.
+    """
+    venv_root = os.environ.get("VIRTUAL_ENV", None)
+    if venv_root is not None:
+        return os.path.join(venv_root, "bin")
+    return ""
+
+
 def extract_dir_name_from_path_config(path_str: str) -> str:
     """
     Extract the first directory component from a relative path string.

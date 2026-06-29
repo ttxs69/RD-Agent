@@ -7,7 +7,14 @@ import pandas as pd
 from rdagent.components.coder.model_coder.conf import MODEL_COSTEER_SETTINGS
 from rdagent.core.experiment import FBWorkspace
 from rdagent.log import rdagent_logger as logger
-from rdagent.utils.env import QlibCondaConf, QlibCondaEnv, QTDockerEnv
+from rdagent.utils.env import (
+    LocalConf,
+    LocalEnv,
+    QlibCondaConf,
+    QlibCondaEnv,
+    QTDockerEnv,
+    get_virtual_env_bin_path,
+)
 
 
 class QlibFBWorkspace(FBWorkspace):
@@ -16,12 +23,27 @@ class QlibFBWorkspace(FBWorkspace):
         self.inject_code_from_folder(template_folder_path)
 
     def execute(self, qlib_config_name: str = "conf.yaml", run_env: dict = {}, *args, **kwargs) -> str:
-        if MODEL_COSTEER_SETTINGS.env_type == "docker":
+        env_type = MODEL_COSTEER_SETTINGS.env_type
+        if env_type == "docker":
             qtde = QTDockerEnv()
-        elif MODEL_COSTEER_SETTINGS.env_type == "conda":
+        elif env_type == "conda":
             qtde = QlibCondaEnv(conf=QlibCondaConf())
+        elif env_type == "local":
+            # Run `qrun` inside the current virtualenv. We do NOT route
+            # through get_model_env() because the qrun entry shape is
+            # different from model code (``qrun conf.yaml`` vs
+            # ``python main.py``) and ``execute()`` is called from the
+            # qlib-backtest stage, not the model-coder pipeline. The
+            # default_entry below is a fallback; the actual entry passed
+            # to check_output() further down overrides it.
+            qtde = LocalEnv(
+                conf=LocalConf(
+                    default_entry=f"qrun {qlib_config_name}",
+                    bin_path=get_virtual_env_bin_path(),
+                ),
+            )
         else:
-            logger.error(f"Unknown env_type: {MODEL_COSTEER_SETTINGS.env_type}")
+            logger.error(f"Unknown env_type: {env_type}")
             return None, "Unknown environment type"
         qtde.prepare()
 

@@ -9,7 +9,15 @@ from rdagent.components.coder.model_coder.conf import MODEL_COSTEER_SETTINGS
 from rdagent.core.experiment import Experiment, FBWorkspace
 from rdagent.core.utils import cache_with_pickle
 from rdagent.oai.llm_utils import md5_hash
-from rdagent.utils.env import KGDockerEnv, QlibCondaConf, QlibCondaEnv, QTDockerEnv
+from rdagent.utils.env import (
+    KGDockerEnv,
+    LocalConf,
+    LocalEnv,
+    QlibCondaConf,
+    QlibCondaEnv,
+    QTDockerEnv,
+    get_virtual_env_bin_path,
+)
 
 
 class ModelTask(CoSTEERTask):
@@ -118,6 +126,24 @@ class ModelFBWorkspace(FBWorkspace):
                     qtde = QTDockerEnv()
                 elif MODEL_COSTEER_SETTINGS.env_type == "conda":
                     qtde = QlibCondaEnv(conf=QlibCondaConf())
+                elif MODEL_COSTEER_SETTINGS.env_type == "local":
+                    # Run the model smoke-test inside the current
+                    # virtualenv (mirrors the ``env_type=local`` branch
+                    # added to ``get_model_env()`` in
+                    # ``model_coder/conf.py`` and to
+                    # ``QlibFBWorkspace.execute()`` in
+                    # ``workspace.py``). Without this branch, setting
+                    # ``MODEL_CoSTEER_ENV_TYPE=local`` would raise
+                    # ``ValueError("Unknown env_type: local")`` here —
+                    # because this ``execute()`` is on the real
+                    # ``ModelFBWorkspace`` training path (called from
+                    # ``evaluators.py`` and ``benchmark/eval.py``).
+                    qtde = LocalEnv(
+                        conf=LocalConf(
+                            default_entry="python main.py",
+                            bin_path=get_virtual_env_bin_path(),
+                        ),
+                    )
                 else:
                     raise ValueError(f"Unknown env_type: {MODEL_COSTEER_SETTINGS.env_type}")
             else:
